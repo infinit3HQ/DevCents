@@ -1,11 +1,11 @@
-name: Deploy to Server One
+name: Deploy
 on:
   push:
     branches:
       - main
 
 concurrency:
-  group: deploy-server-one
+  group: deploy-production
   cancel-in-progress: false
 
 jobs:
@@ -22,7 +22,7 @@ jobs:
       TRAEFIK_WEB_HOST: ${{ vars.TRAEFIK_WEB_HOST }}
       VITE_CONVEX_URL: ${{ vars.VITE_CONVEX_URL }}
     runs-on:
-      - serverone
+      - devcents-deploy
       - self-hosted
     permissions:
       contents: read
