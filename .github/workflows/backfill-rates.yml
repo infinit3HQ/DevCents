@@ -35,7 +35,7 @@ jobs:
     env:
       VITE_CONVEX_URL: ${{ vars.VITE_CONVEX_URL }}
     runs-on:
-      - serverone
+      - devcents-deploy
       - self-hosted
     permissions:
       contents: read
