@@ -12,7 +12,7 @@
     "./tokens": "./src/tokens.ts"
   },
   "dependencies": {
-    "convex": "^1.51.0"
+    "convex": "^1.51.1"
   },
   "devDependencies": {
     "typescript": "^5.9.3"
