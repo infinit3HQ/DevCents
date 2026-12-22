@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { useConvex, useMutation } from "convex/react";
 import { AlertTriangle, Download, FileJson, Upload } from "lucide-react";
 import { api } from "../../convex/_generated/api";
+import { RESTORE_REJECTED } from "../../convex/lib/validate";
 import { useDecryptedTransactions } from "@/hooks/useDecryptedTransactions";
 import { useEncryption } from "@/contexts/EncryptionContext";
 import { normalizeCategory } from "@/lib/categoryUtils";
@@ -185,6 +186,7 @@ export function DataSection() {
       const idMap: Record<string, string> = {};
       let inserted = 0;
       let skipped = 0;
+      let rejected = 0;
       const run = async (
         table: "transactions" | "planned" | "recurring" | "postedRecurringOccurrences" | "categoryBudgets" | "budgets",
         rows: Record<string, unknown>[],
@@ -193,8 +195,12 @@ export function DataSection() {
           setBusy(`restore:${table} ${Math.min(i + RESTORE_BATCH, rows.length)}/${rows.length}`);
           const res = await restoreBatch({ table, rows: rows.slice(i, i + RESTORE_BATCH), idMap });
           Object.assign(idMap, res.assigned);
+          // Tell later batches which rows were refused, so rows that depend
+          // on them (a planned item's ledger entry) are restored consistently.
+          for (const id of res.rejectedIds) idMap[id] = RESTORE_REJECTED;
           inserted += res.inserted;
           skipped += res.skipped;
+          rejected += res.rejected;
         }
       };
       // Order matters: planned rows reference transactions, occurrences reference recurring.
@@ -222,9 +228,13 @@ export function DataSection() {
         }
       }
 
+      const rejectedNote =
+        rejected > 0
+          ? ` ${rejected} ${rejected === 1 ? "row was" : "rows were"} not restored because a value is too long or not a valid number.`
+          : "";
       setMessage({
-        tone: "ok",
-        text: `Restore finished: ${inserted} rows added, ${skipped} already present.${rulesNote}${
+        tone: rejected > 0 ? "error" : "ok",
+        text: `Restore finished: ${inserted} rows added, ${skipped} already present.${rejectedNote}${rulesNote}${
           d.encryption && !current ? " Unlock with the passphrase you used when this backup was made." : ""
         }`,
       });

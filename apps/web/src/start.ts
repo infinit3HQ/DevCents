@@ -30,6 +30,18 @@ function tooManyRequests(retryAfterSeconds: number): Response {
   );
 }
 
+/**
+ * API responses carry tokens or decrypted financial data, so they must never
+ * be stored by a browser or proxy. Responses that set their own policy (the
+ * public metadata documents) keep it.
+ */
+function withoutCaching(response: Response): Response {
+  if (response.headers.has("Cache-Control")) return response;
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "no-store");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 async function routeApi(request: Request, pathname: string): Promise<Response | null> {
   const limitName = rateLimitFor(pathname, request.method.toUpperCase());
   if (limitName) {
@@ -50,7 +62,7 @@ const securityMiddleware = createMiddleware().server(async ({ request, next }) =
   const pathname = new URL(request.url).pathname;
 
   const apiResponse = await routeApi(request, pathname);
-  if (apiResponse) return withSecurityHeaders(apiResponse, isHttps);
+  if (apiResponse) return withSecurityHeaders(withoutCaching(apiResponse), isHttps);
 
   const result = await next();
   return { ...result, response: withSecurityHeaders(result.response, isHttps) };

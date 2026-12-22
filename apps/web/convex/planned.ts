@@ -1,6 +1,7 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { normalizeCategory } from "@devcents/shared/categories";
+import { assertEntryFields } from "./lib/validate";
 import { Id } from "./_generated/dataModel";
 
 export const get = query({
@@ -31,6 +32,7 @@ export const create = mutation({
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Unauthorized");
+    assertEntryFields(args);
 
     await ctx.db.insert("planned", {
       userId: identity.subject,
@@ -62,6 +64,7 @@ export const update = mutation({
     if (item.userId !== identity.subject) throw new Error("Unauthorized");
 
     const { id, ...fields } = args;
+    assertEntryFields(fields);
     const nextType = fields.type ?? item.type;
     if (fields.category !== undefined || fields.type !== undefined)
       fields.category = normalizeCategory(fields.category ?? item.category, nextType);

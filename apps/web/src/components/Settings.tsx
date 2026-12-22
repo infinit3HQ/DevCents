@@ -622,7 +622,7 @@ function ApiAccessSection() {
 
 export function Settings() {
   const { user } = useUser();
-  const { isEnabled, isUnlocked, setupEncryption } = useEncryption();
+  const { isEnabled, isUnlocked, setupEncryption, persistKey, dropStoredKeyIfLocked } = useEncryption();
   const { baseCurrency, setBaseCurrency } = useCurrency();
   const [bioAvail, setBioAvail] = useState(false);
   const [bioEnabled, setBioEnabled] = useState(false);
@@ -636,22 +636,35 @@ export function Settings() {
 
   const handleEnableBio = useCallback(async () => {
     if (!user?.id || !user.fullName) return;
+    // Biometric unlock releases the key stored on this device, so the vault
+    // has to be open first; otherwise there would be nothing to release.
+    if (!isUnlocked) {
+      document.dispatchEvent(new Event("open-unlock"));
+      return;
+    }
     setBioLoading(true);
     try {
       await registerBiometric(user.id, user.fullName ?? user.id);
-      setBioEnabled(true);
+      // Only report it as registered once the key it unlocks is stored.
+      if (await persistKey()) {
+        setBioEnabled(true);
+      } else {
+        clearCredentialId(user.id);
+        document.dispatchEvent(new Event("open-unlock"));
+      }
     } catch {
       // user cancelled
     } finally {
       setBioLoading(false);
     }
-  }, [user?.id, user?.fullName]);
+  }, [user?.id, user?.fullName, isUnlocked, persistKey]);
 
   const handleDisableBio = useCallback(() => {
     if (!user?.id) return;
     clearCredentialId(user.id);
     setBioEnabled(false);
-  }, [user?.id]);
+    void dropStoredKeyIfLocked();
+  }, [user?.id, dropStoredKeyIfLocked]);
 
   const handleDisableEncryption = useCallback(async () => {
     if (!user?.id) return;

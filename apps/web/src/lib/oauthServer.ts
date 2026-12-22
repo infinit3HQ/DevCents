@@ -38,12 +38,39 @@ function oauthError(error: string, description: string, status = 400): Response 
   );
 }
 
-/** Reads a request body, refusing anything over `maxBytes`. */
+/**
+ * Reads a request body, refusing anything over `maxBytes`. The body is read
+ * in chunks and abandoned as soon as it passes the limit, so a request with
+ * no (or a false) Content-Length can't make the server buffer it whole.
+ */
 export async function readLimitedText(request: Request, maxBytes = MAX_BODY_BYTES): Promise<string | null> {
   const declared = Number(request.headers.get("content-length") ?? "0");
   if (declared > maxBytes) return null;
-  const text = await request.text();
-  return new TextEncoder().encode(text).length > maxBytes ? null : text;
+  if (!request.body) {
+    // No readable stream on this runtime (or no body): read it the plain way.
+    const whole = await request.text();
+    return new TextEncoder().encode(whole).length > maxBytes ? null : whole;
+  }
+
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return text + decoder.decode();
 }
 
 // ─── RFC 9728: Protected Resource Metadata ───────────────────────────────

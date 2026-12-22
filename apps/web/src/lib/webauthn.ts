@@ -11,6 +11,40 @@
 
 const RP_NAME = "DevCents";
 
+/**
+ * Signature algorithms offered to the authenticator, most preferred first
+ * (COSE identifiers, IANA registry). The post-quantum ML-DSA entries come
+ * first; an authenticator that doesn't support them falls through to the
+ * classical ones, so nothing changes on devices without ML-DSA.
+ */
+export const PASSKEY_ALGORITHMS: readonly PublicKeyCredentialParameters[] = [
+  { type: "public-key", alg: -49 }, // ML-DSA-65 (RFC 9964)
+  { type: "public-key", alg: -48 }, // ML-DSA-44 (RFC 9964)
+  { type: "public-key", alg: -7 }, // ES256
+  { type: "public-key", alg: -257 }, // RS256
+];
+
+// authenticatorData layout: 32-byte RP ID hash, then one flags byte.
+const FLAGS_OFFSET = 32;
+const FLAG_USER_PRESENT = 0x01;
+const FLAG_USER_VERIFIED = 0x04;
+
+/**
+ * True when the authenticator reports that it verified the user (biometric
+ * or device PIN), not merely that someone touched it. Asking for
+ * `userVerification: "required"` does not make the browser check this.
+ */
+export function wasUserVerified(authenticatorData: ArrayBuffer): boolean {
+  const bytes = new Uint8Array(authenticatorData);
+  if (bytes.length <= FLAGS_OFFSET) return false;
+  const flags = bytes[FLAGS_OFFSET];
+  return (flags & FLAG_USER_PRESENT) !== 0 && (flags & FLAG_USER_VERIFIED) !== 0;
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
 function rpId(): string {
   return typeof window !== "undefined" ? window.location.hostname : "localhost";
 }
@@ -66,10 +100,7 @@ export async function registerBiometric(
       challenge,
       rp: { id: rpId(), name: RP_NAME },
       user: { id: userIdBytes, name: displayName, displayName },
-      pubKeyCredParams: [
-        { type: "public-key", alg: -7 }, // ES256
-        { type: "public-key", alg: -257 }, // RS256
-      ],
+      pubKeyCredParams: [...PASSKEY_ALGORITHMS],
       authenticatorSelection: {
         authenticatorAttachment: "platform",
         userVerification: "required",
@@ -97,7 +128,7 @@ export async function verifyBiometric(userId: string): Promise<boolean> {
   const challenge = crypto.getRandomValues(new Uint8Array(32));
 
   try {
-    const result = await navigator.credentials.get({
+    const result = (await navigator.credentials.get({
       publicKey: {
         challenge,
         rpId: rpId(),
@@ -107,8 +138,10 @@ export async function verifyBiometric(userId: string): Promise<boolean> {
         ],
         timeout: 60_000,
       },
-    });
-    return !!result;
+    })) as PublicKeyCredential | null;
+    if (!result || !sameBytes(new Uint8Array(result.rawId), credId)) return false;
+    const response = result.response as AuthenticatorAssertionResponse;
+    return wasUserVerified(response.authenticatorData);
   } catch {
     return false; // user cancelled or not available
   }
