@@ -6,6 +6,14 @@
 
 /** Encrypted amounts and descriptions are base64, so allow plenty of room. */
 export const MAX_ENTRY_TEXT = 8_000;
+/**
+ * Longest description, in UTF-8 bytes, whose AES-GCM ciphertext (12-byte IV,
+ * 16-byte tag, base64) still fits in MAX_ENTRY_TEXT. Clients check this
+ * before sending so a row is refused up front, not mid-import.
+ */
+export const MAX_DESCRIPTION_BYTES = 5_900;
+/** Marks, in a restore's id map, a backup row the server refused. */
+export const RESTORE_REJECTED = "rejected";
 export const MAX_CATEGORY_LENGTH = 100;
 export const MAX_CURRENCY_LENGTH = 10;
 /** Largest magnitude a JavaScript Date accepts, in milliseconds. */
@@ -20,6 +28,10 @@ export type EntryFields = {
   date?: number;
   startDate?: number;
 };
+
+export function descriptionFits(description: string): boolean {
+  return new TextEncoder().encode(description).length <= MAX_DESCRIPTION_BYTES;
+}
 
 function assertLength(field: string, value: unknown, max: number): void {
   if (typeof value === "string" && value.length > max) {

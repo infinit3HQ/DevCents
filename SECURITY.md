@@ -87,7 +87,7 @@ or device PIN), not only present.
   if the hybrid is not offered:
 
   ```bash
-  openssl s_client -connect money.example.com:443 -groups X25519MLKEM768 </dev/null
+  openssl s_client -connect money.example.com:443 -tls1_3 -groups X25519MLKEM768 </dev/null
   ```
 
 - **Passkeys** prefer ML-DSA (ML-DSA-65, then ML-DSA-44) and fall back to

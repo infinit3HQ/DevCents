@@ -2,10 +2,13 @@ import { describe, it, expect } from "vitest";
 import { readLimitedText } from "./oauthServer";
 import { PASSKEY_ALGORITHMS, wasUserVerified } from "./webauthn";
 import {
+  MAX_DESCRIPTION_BYTES,
   MAX_ENTRY_TEXT,
   assertBudgetLimit,
   assertEntryFields,
+  descriptionFits,
 } from "../../convex/lib/validate";
+import { deriveKey, encrypt, generateSalt } from "@devcents/shared";
 
 function chunkedRequest(chunks: string[], headers: Record<string, string> = {}): Request {
   const encoder = new TextEncoder();
@@ -99,6 +102,23 @@ describe("entry field limits", () => {
     ["an out-of-range date", { startDate: 9e15 }],
   ])("rejects %s", (_name, fields) => {
     expect(() => assertEntryFields(fields)).toThrow();
+  });
+
+  it("accepts on the client exactly what the server accepts once encrypted", async () => {
+    const key = await deriveKey("correct horse battery staple", await generateSalt());
+    const longest = "x".repeat(MAX_DESCRIPTION_BYTES);
+    expect(descriptionFits(longest)).toBe(true);
+    expect(() => assertEntryFields({ description: longest })).not.toThrow();
+    const ciphertext = await encrypt(longest, key);
+    expect(ciphertext.length).toBeLessThanOrEqual(MAX_ENTRY_TEXT);
+    expect(() => assertEntryFields({ description: ciphertext })).not.toThrow();
+  });
+
+  it("counts bytes, not characters, for the description limit", () => {
+    expect(descriptionFits("x".repeat(MAX_DESCRIPTION_BYTES + 1))).toBe(false);
+    // Three bytes each in UTF-8.
+    expect(descriptionFits("ක".repeat(MAX_DESCRIPTION_BYTES / 2))).toBe(false);
+    expect(descriptionFits("ක".repeat(1_000))).toBe(true);
   });
 
   it("checks budget limits", () => {

@@ -645,8 +645,13 @@ export function Settings() {
     setBioLoading(true);
     try {
       await registerBiometric(user.id, user.fullName ?? user.id);
-      await persistKey();
-      setBioEnabled(true);
+      // Only report it as registered once the key it unlocks is stored.
+      if (await persistKey()) {
+        setBioEnabled(true);
+      } else {
+        clearCredentialId(user.id);
+        document.dispatchEvent(new Event("open-unlock"));
+      }
     } catch {
       // user cancelled
     } finally {

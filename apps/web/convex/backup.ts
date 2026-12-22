@@ -1,6 +1,6 @@
 import { mutation, query, type MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
-import { assertBudgetLimit, assertEntryFields, type EntryFields } from "./lib/validate";
+import { RESTORE_REJECTED, assertBudgetLimit, assertEntryFields, type EntryFields } from "./lib/validate";
 
 /**
  * Full-account backup. Rows are exported exactly as stored, so encrypted
@@ -117,8 +117,12 @@ export const restoreBatch = mutation({
     const idMap = args.idMap ?? {};
 
     let inserted = 0;
-    let skipped = 0;
+    let skipped = 0; // already present in this account
+    let rejected = 0; // refused: out of bounds, or its parent row was refused
     const assigned: Record<string, string> = {};
+    // Old ids of refused rows. The caller records them in idMap so rows that
+    // depend on them in later batches can be reconciled.
+    const rejectedIds: string[] = [];
 
     if (args.table === "categoryBudgets") {
       for (const raw of args.rows as Row[]) {
@@ -131,14 +135,18 @@ export const restoreBatch = mutation({
         const validLimit =
           (typeof limit === "number" || typeof limit === "string") &&
           withinBounds(() => assertBudgetLimit(limit, String(row.currency ?? "")));
-        if (existing || !validLimit) {
+        if (existing) {
           skipped++;
+          continue;
+        }
+        if (!validLimit) {
+          rejected++;
           continue;
         }
         await ctx.db.insert("categoryBudgets", { userId, ...(row as any) });
         inserted++;
       }
-      return { inserted, skipped, assigned };
+      return { inserted, skipped, rejected, rejectedIds, assigned };
     }
 
     if (args.table === "budgets") {
@@ -148,14 +156,18 @@ export const restoreBatch = mutation({
           .query("budgets")
           .withIndex("by_user_month", (q) => q.eq("userId", userId).eq("month", String(row.month)))
           .first();
-        if (existing || !Number.isFinite(row.limit)) {
+        if (existing) {
           skipped++;
+          continue;
+        }
+        if (!Number.isFinite(row.limit)) {
+          rejected++;
           continue;
         }
         await ctx.db.insert("budgets", { userId, ...(row as any) });
         inserted++;
       }
-      return { inserted, skipped, assigned };
+      return { inserted, skipped, rejected, rejectedIds, assigned };
     }
 
     const table = args.table;
@@ -170,7 +182,8 @@ export const restoreBatch = mutation({
       const oldId = typeof raw._id === "string" ? raw._id : null;
       const row = pick(raw, fields);
       if (!withinBounds(() => assertEntryFields(row as EntryFields))) {
-        skipped++;
+        rejected++;
+        if (oldId) rejectedIds.push(oldId);
         continue;
       }
 
@@ -178,14 +191,23 @@ export const restoreBatch = mutation({
       if (table === "planned" && row.postedTransactionId) {
         const id = ctx.db.normalizeId("transactions", idMap[String(row.postedTransactionId)] ?? "");
         const tx = id ? await ctx.db.get(id) : null;
-        if (tx && tx.userId === userId) row.postedTransactionId = id;
-        else delete row.postedTransactionId;
+        if (tx && tx.userId === userId) {
+          row.postedTransactionId = id;
+        } else {
+          // The ledger entry this item was posted to was refused, so it is not
+          // in the account: restore the item as still planned, so it shows up
+          // as pending and can be posted again, instead of "posted" to nothing.
+          if (idMap[String(row.postedTransactionId)] === RESTORE_REJECTED) row.status = "planned";
+          delete row.postedTransactionId;
+        }
       }
       if (table === "postedRecurringOccurrences") {
         const id = ctx.db.normalizeId("recurring", idMap[String(row.recurringId)] ?? "");
         const rec = id ? await ctx.db.get(id) : null;
         if (!rec || rec.userId !== userId) {
-          skipped++;
+          // Occurrences of a refused recurring item can't be restored either.
+          if (idMap[String(row.recurringId)] === RESTORE_REJECTED) rejected++;
+          else skipped++;
           continue;
         }
         row.recurringId = id;
@@ -203,6 +225,6 @@ export const restoreBatch = mutation({
       if (oldId) assigned[oldId] = newId;
       inserted++;
     }
-    return { inserted, skipped, assigned };
+    return { inserted, skipped, rejected, rejectedIds, assigned };
   },
 });

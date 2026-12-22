@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "convex/react";
 import { useUser } from "@clerk/tanstack-react-start";
 import { api } from "../../convex/_generated/api";
@@ -86,6 +86,9 @@ export function EncryptionProvider({
     // If locked by inactivity, don't restore — require manual unlock
     if (localStorage.getItem(LOCK_KEY) === "true") {
       setShowUnlock(true);
+      // Locked with no biometric unlock: the stored key has no use. Removing
+      // it here as well retries a deletion that failed when the lock fired.
+      if (!getCredentialId(user.id)) clearKey(user.id).catch(() => {});
       return;
     }
 
@@ -240,11 +243,23 @@ export function EncryptionProvider({
     return false;
   }, [user?.id, settings]);
 
+  // Read through a ref so a caller that awaited something slow (a biometric
+  // prompt) stores the key that is current now, not the one from when it
+  // started. Otherwise a passphrase change in another tab could be undone.
+  const latest = useRef({ cryptoKey, settings });
+  latest.current = { cryptoKey, settings };
+
   const persistKey = useCallback(async (): Promise<boolean> => {
-    if (!user?.id || !cryptoKey) return false;
-    await saveKey(user.id, cryptoKey);
-    return true;
-  }, [user?.id, cryptoKey]);
+    const { cryptoKey: key, settings: current } = latest.current;
+    if (!user?.id || !key || !current) return false;
+    if (!(await verifyPassphrase(key, current.verificationHash))) return false;
+    try {
+      await saveKey(user.id, key);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [user?.id]);
 
   // Once biometric unlock is removed, a locked app can only be reopened with
   // the passphrase, so the stored key has no further use while locked.

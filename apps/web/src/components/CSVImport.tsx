@@ -38,6 +38,7 @@ import { useEncryption } from "@/contexts/EncryptionContext";
 import { useCategoryRules } from "@/hooks/useCategoryRules";
 import { useCurrency } from "@/contexts/CurrencyContext";
 import { lockRatesForRows, parseImportDateToLocalNoon } from "@/lib/importDates";
+import { descriptionFits } from "../../convex/lib/validate";
 
 interface ParsedRow {
   date: string;
@@ -169,6 +170,20 @@ function parseRow(
         category: "other",
         valid: false,
         error: "Invalid date",
+      };
+    }
+
+    // Checked here so the row is flagged in the preview. The server refuses
+    // it anyway, which would otherwise stop the import part-way through.
+    if (!descriptionFits(description)) {
+      return {
+        date: dateStr,
+        description,
+        amount,
+        type: "expense",
+        category: "other",
+        valid: false,
+        error: "Description too long",
       };
     }
 
