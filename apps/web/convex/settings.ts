@@ -1,6 +1,8 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 
+const CURRENCY_CODE = /^[A-Za-z]{3}$/;
+
 export const getCurrency = query({
   args: {},
   handler: async (ctx) => {
@@ -23,6 +25,7 @@ export const setCurrency = mutation({
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Unauthorized");
+    if (!CURRENCY_CODE.test(args.currency)) throw new Error("Invalid currency code");
 
     const existing = await ctx.db
       .query("user_settings")

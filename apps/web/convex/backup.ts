@@ -1,5 +1,6 @@
 import { mutation, query, type MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
+import { assertBudgetLimit, assertEntryFields, type EntryFields } from "./lib/validate";
 
 /**
  * Full-account backup. Rows are exported exactly as stored, so encrypted
@@ -45,6 +46,20 @@ export const exportAll = query({
 });
 
 type Row = Record<string, unknown>;
+
+/**
+ * A backup is client-supplied, so its rows get the same bounds as normal
+ * writes. Out-of-bounds rows are skipped (not thrown) so one odd row can't
+ * stop a restore half-way.
+ */
+function withinBounds(check: () => void): boolean {
+  try {
+    check();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function pick(row: Row, keys: string[]): Row {
   const out: Row = {};
@@ -112,7 +127,11 @@ export const restoreBatch = mutation({
           .query("categoryBudgets")
           .withIndex("by_user_category", (q) => q.eq("userId", userId).eq("category", String(row.category)))
           .first();
-        if (existing) {
+        const limit = row.limit;
+        const validLimit =
+          (typeof limit === "number" || typeof limit === "string") &&
+          withinBounds(() => assertBudgetLimit(limit, String(row.currency ?? "")));
+        if (existing || !validLimit) {
           skipped++;
           continue;
         }
@@ -129,7 +148,7 @@ export const restoreBatch = mutation({
           .query("budgets")
           .withIndex("by_user_month", (q) => q.eq("userId", userId).eq("month", String(row.month)))
           .first();
-        if (existing) {
+        if (existing || !Number.isFinite(row.limit)) {
           skipped++;
           continue;
         }
@@ -150,6 +169,10 @@ export const restoreBatch = mutation({
     for (const raw of args.rows as Row[]) {
       const oldId = typeof raw._id === "string" ? raw._id : null;
       const row = pick(raw, fields);
+      if (!withinBounds(() => assertEntryFields(row as EntryFields))) {
+        skipped++;
+        continue;
+      }
 
       // idMap comes from the client, so only accept ids the caller owns.
       if (table === "planned" && row.postedTransactionId) {

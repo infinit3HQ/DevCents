@@ -67,6 +67,36 @@ read the key bytes, but anyone with access to the unlocked OS account and
 browser profile could use it. Lock your device, and use the passphrase (not
 biometrics) on shared machines.
 
+When the app locks after inactivity and biometric unlock is off, the stored
+key is deleted from IndexedDB; entering the passphrase derives it again. With
+biometric unlock on, the key stays so the fingerprint can release it.
+
+The app checks that the authenticator reports the user as verified (biometric
+or device PIN), not only present.
+
+## Post-quantum position
+
+- **Your data** is encrypted with AES-256-GCM under a key derived from your
+  passphrase. Nothing in that path uses RSA, elliptic curves or Diffie-Hellman,
+  the algorithms a quantum computer breaks, and 256-bit AES is the size current
+  post-quantum guidance asks for.
+- **In transit** the app relies on the TLS termination in front of it. Use a
+  proxy that negotiates the hybrid `X25519MLKEM768` key exchange, so recorded
+  traffic (which for remote MCP includes bearer tokens and decrypted results)
+  can't be decrypted later. Check with OpenSSL 3.5 or newer; the command fails
+  if the hybrid is not offered:
+
+  ```bash
+  openssl s_client -connect money.example.com:443 -groups X25519MLKEM768 </dev/null
+  ```
+
+- **Passkeys** prefer ML-DSA (ML-DSA-65, then ML-DSA-44) and fall back to
+  ES256 and RS256 on authenticators without it.
+- **Sign-in tokens** are signed by Clerk. Their algorithm and key size are set
+  in the Clerk dashboard, not in DevCents.
+- **TLS certificates** stay classical until public certificate authorities
+  issue post-quantum ones.
+
 ## Server hardening
 
 - Rate limits on OAuth registration, token and MCP endpoints (per client IP).
@@ -74,5 +104,8 @@ biometrics) on shared machines.
   server (shared `DEVCENTS_SERVER_SECRET`), not directly against Convex.
 - Security headers on every response: anti-framing CSP, HSTS over HTTPS,
   `nosniff`, a strict referrer policy.
+- OAuth and MCP responses are sent with `Cache-Control: no-store`, and request
+  bodies are cut off at a size limit while they are being read.
+- Entry fields have server-side length and range limits.
 - The container runs as a non-root user on a read-only filesystem and ships
   without `node_modules`.

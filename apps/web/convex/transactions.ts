@@ -1,6 +1,7 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { normalizeCategory } from "@devcents/shared/categories";
+import { assertEntryFields } from "./lib/validate";
 
 export const get = query({
   args: {},
@@ -30,6 +31,7 @@ export const create = mutation({
   handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Unauthorized");
+    assertEntryFields(args);
 
     await ctx.db.insert("transactions", {
       userId: identity.subject,
@@ -63,6 +65,7 @@ export const createMany = mutation({
     }
 
     for (const tx of args.transactions) {
+      assertEntryFields(tx);
       await ctx.db.insert("transactions", {
         userId: identity.subject,
         ...tx,
@@ -94,6 +97,7 @@ export const update = mutation({
       throw new Error("Unauthorized");
 
     const { id, ...fields } = args;
+    assertEntryFields(fields);
     const nextType = fields.type ?? transaction.type;
     // A category is only valid for its type ("salary" isn't an expense), so
     // re-check it whenever either one changes.

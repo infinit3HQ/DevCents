@@ -1,6 +1,7 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import { EXPENSE_CATEGORY_VALUES } from "@devcents/shared/categories";
+import { assertBudgetLimit } from "./lib/validate";
 
 export const list = query({
   args: {},
@@ -26,8 +27,7 @@ export const set = mutation({
     if (!identity) throw new Error("Unauthorized");
     if (!EXPENSE_CATEGORY_VALUES.includes(args.category) || args.category === "transfer")
       throw new Error(`Unknown expense category: ${args.category}`);
-    if (typeof args.limit === "number" && !(args.limit > 0))
-      throw new Error("Budget must be greater than zero");
+    assertBudgetLimit(args.limit, args.currency);
 
     const existing = await ctx.db
       .query("categoryBudgets")

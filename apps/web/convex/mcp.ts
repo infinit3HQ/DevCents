@@ -4,6 +4,7 @@ import { ConvexError, v } from "convex/values";
 import { sha256Hex } from "@devcents/shared/oauth";
 import { EXPENSE_CATEGORY_VALUES, normalizeCategory } from "@devcents/shared/categories";
 import { assertMaxLength, assertTokenHash } from "./lib/serverAuth";
+import { assertBudgetLimit, assertEntryFields } from "./lib/validate";
 
 const MAX_TOKENS_PER_USER = 25;
 const MAX_TOKEN_LIFETIME_MS = 366 * 24 * 60 * 60 * 1000;
@@ -144,6 +145,15 @@ function assertRate(rate: number | undefined) {
   }
 }
 
+/** Runs a shared validator and reports its failure as an MCP argument error. */
+function asInvalidArgument(check: () => void) {
+  try {
+    check();
+  } catch (err) {
+    throw new ConvexError({ code: "INVALID_ARGUMENT", message: err instanceof Error ? err.message : "Invalid value" });
+  }
+}
+
 function assertTextFields(...values: unknown[]) {
   for (const value of values) {
     if (typeof value === "string" && value.length > MAX_TEXT_LENGTH) {
@@ -243,7 +253,8 @@ export const mcpGetTransactions = query({
   handler: async (ctx, args) => {
     const { userId } = await authenticateMCP(ctx, args.token);
 
-    const limit = Math.min(args.limit ?? 50, 500);
+    const requested = Number.isFinite(args.limit) ? Math.floor(args.limit as number) : 50;
+    const limit = Math.min(Math.max(requested, 1), 500);
 
     const items = await ctx.db
       .query("transactions")
@@ -294,6 +305,7 @@ export const mcpAddTransaction = mutation({
     const { userId } = await authenticateMCP(ctx, args.token);
     assertTextFields(args.amount, args.description, args.category, args.currency);
     assertRate(args.rateToUSD);
+    asInvalidArgument(() => assertEntryFields(args));
 
     const { token, ...transactionData } = args;
 
@@ -343,6 +355,7 @@ export const mcpAddPlanned = mutation({
     const { userId } = await authenticateMCP(ctx, args.token);
     assertTextFields(args.amount, args.description, args.category, args.currency);
     assertRate(args.rateToUSD);
+    asInvalidArgument(() => assertEntryFields(args));
     const { token, ...data } = args;
 
     return await ctx.db.insert("planned", {
@@ -395,6 +408,7 @@ export const mcpAddRecurring = mutation({
     const { userId } = await authenticateMCP(ctx, args.token);
     assertTextFields(args.amount, args.description, args.category, args.currency);
     assertRate(args.rateToUSD);
+    asInvalidArgument(() => assertEntryFields(args));
     const { token, ...data } = args;
 
     return await ctx.db.insert("recurring", {
@@ -453,7 +467,9 @@ export const mcpSetCategoryBudget = mutation({
     if (args.limit === undefined || !args.currency) {
       throw new ConvexError({ code: "INVALID_ARGUMENT", message: "limit and currency are required" });
     }
-    const fields = { limit: args.limit, currency: args.currency.toUpperCase(), encrypted: args.encrypted };
+    const { limit, currency } = args;
+    asInvalidArgument(() => assertBudgetLimit(limit, currency));
+    const fields = { limit, currency: currency.toUpperCase(), encrypted: args.encrypted };
     if (existing) {
       await ctx.db.patch(existing._id, fields);
       return existing._id;

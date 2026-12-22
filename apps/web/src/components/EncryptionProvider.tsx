@@ -132,10 +132,21 @@ export function EncryptionProvider({
     if (!isUnlocked || !user?.id) return;
 
     let timer: ReturnType<typeof setTimeout>;
+    const userId = user.id;
     const lock = async () => {
       localStorage.setItem(LOCK_KEY, "true");
       setCryptoKey(null);
       setShowUnlock(true);
+      // Without biometric unlock the only way back in is the passphrase,
+      // which re-derives the key, so the stored copy is removed while locked.
+      // With biometrics it has to stay: the fingerprint unlocks that copy.
+      if (!getCredentialId(userId)) {
+        try {
+          await clearKey(userId);
+        } catch {
+          /* storage unavailable; the lock flag still blocks restoring it */
+        }
+      }
     };
     const reset = () => {
       clearTimeout(timer);
@@ -229,9 +240,28 @@ export function EncryptionProvider({
     return false;
   }, [user?.id, settings]);
 
-  const handleLockBiometric = useCallback(() => {
-    if (user?.id) clearCredentialId(user.id);
+  const persistKey = useCallback(async (): Promise<boolean> => {
+    if (!user?.id || !cryptoKey) return false;
+    await saveKey(user.id, cryptoKey);
+    return true;
+  }, [user?.id, cryptoKey]);
+
+  // Once biometric unlock is removed, a locked app can only be reopened with
+  // the passphrase, so the stored key has no further use while locked.
+  const dropStoredKeyIfLocked = useCallback(async () => {
+    if (!user?.id || localStorage.getItem(LOCK_KEY) !== "true") return;
+    try {
+      await clearKey(user.id);
+    } catch {
+      /* storage unavailable; the lock flag still blocks restoring it */
+    }
   }, [user?.id]);
+
+  const handleLockBiometric = useCallback(() => {
+    if (!user?.id) return;
+    clearCredentialId(user.id);
+    void dropStoredKeyIfLocked();
+  }, [user?.id, dropStoredKeyIfLocked]);
 
   return (
     <EncryptionContext.Provider
@@ -241,6 +271,8 @@ export function EncryptionProvider({
         encryptValue,
         decryptValue,
         setupEncryption: () => setShowSetup(true),
+        persistKey,
+        dropStoredKeyIfLocked,
       }}
     >
       {children}
